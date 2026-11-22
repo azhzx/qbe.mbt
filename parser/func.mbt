@@ -422,6 +422,13 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
         self.emit_ins(ins)
         return PIns
       }
+      if op_tok.kind == TId && (op_name == "atomicrmwb" || op_name == "atomicrmwh") {
+        let sub = self.next().raw
+        let (args, _) = self.parse_operands(false)
+        let ins = native_atomic_rmw(op_name, sub, cls, to, args)
+        self.emit_ins(ins)
+        return PIns
+      }
       let mut is_phi = false
       let mut is_blit = false
       let mut op = @types.Oxxx
@@ -755,6 +762,25 @@ fn Parser::parse_asm_ins(
 // Decode the C-style escapes QBE string literals keep raw (the lexer preserves
 // them so data strings can be emitted verbatim). Inline asm is port-only, so it
 // decodes them itself; \`%%\`/operand substitution happens in the emitter.
+
+
+fn native_atomic_rmw(name : String, sub : String, cls : @types.Class, to : @types.Ref, args : Array[@types.Ref]) -> @types.Ins {
+  let suffix = if name == "atomicrmwb" { "b" } else { "h" }
+  let text = if sub == "add" {
+    "ldaddal" + suffix + " %w2, %w0, [%x1]"
+  } else if sub == "sub" {
+    "neg %w1, %w1; ldaddal" + suffix + " %w2, %w0, [%x1]"
+  } else if sub == "and" {
+    "ldclral" + suffix + " %w2, %w0, [%x1]"
+  } else if sub == "or" {
+    "ldsetal" + suffix + " %w2, %w0, [%x1]"
+  } else if sub == "xor" {
+    "ldeoral" + suffix + " %w2, %w0, [%x1]"
+  } else {
+    "ldaddal" + suffix + " %w2, %w0, [%x1]"
+  }
+  @types.Ins::new_asm_n(cls, to, args, text)
+}
 
 fn native_atomic_ins(name : String, cls : @types.Class, to : @types.Ref, args : Array[@types.Ref]) -> @types.Ins {
   if name == "atomicloadb" {
