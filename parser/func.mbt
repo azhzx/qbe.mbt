@@ -415,6 +415,13 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
         self.expect(TNl)
         return PIns
       }
+
+      if op_tok.kind == TId && (op_name == "atomicloadb" || op_name == "atomicloadh" || op_name == "atomicstoreb" || op_name == "atomicstoreh" || op_name == "atomiccasb" || op_name == "atomiccash") {
+        let (args, _) = self.parse_operands(false)
+        let ins = native_atomic_ins(op_name, cls, to, args)
+        self.emit_ins(ins)
+        return PIns
+      }
       let mut is_phi = false
       let mut is_blit = false
       let mut op = @types.Oxxx
@@ -504,6 +511,12 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
         )
         self.emit_ins(ins)
         self.expect(TNl)
+        return PIns
+      }
+      if name == "atomicstoreb" || name == "atomicstoreh" {
+        let (args, _) = self.parse_operands(false)
+        let ins = native_atomic_ins(name, @types.Kw, @types.Ref::none(), args)
+        self.emit_ins(ins)
         return PIns
       }
       if name == "asm" {
@@ -742,6 +755,26 @@ fn Parser::parse_asm_ins(
 // Decode the C-style escapes QBE string literals keep raw (the lexer preserves
 // them so data strings can be emitted verbatim). Inline asm is port-only, so it
 // decodes them itself; \`%%\`/operand substitution happens in the emitter.
+
+fn native_atomic_ins(name : String, cls : @types.Class, to : @types.Ref, args : Array[@types.Ref]) -> @types.Ins {
+  if name == "atomicloadb" {
+    return @types.Ins::new_asm_n(cls, to, args, "ldarb %w0, [%x1]")
+  }
+  if name == "atomicloadh" {
+    return @types.Ins::new_asm_n(cls, to, args, "ldarh %w0, [%x1]")
+  }
+  if name == "atomicstoreb" {
+    return @types.Ins::new_asm_n(cls, to, args, "stlrb %w0, [%x1]")
+  }
+  if name == "atomicstoreh" {
+    return @types.Ins::new_asm_n(cls, to, args, "stlrh %w0, [%x1]")
+  }
+  if name == "atomiccasb" {
+    return @types.Ins::new_asm_n(cls, to, args, "mov %w0, %w2; casalb %w0, %w3, [%x1]")
+  }
+  @types.Ins::new_asm_n(cls, to, args, "mov %w0, %w2; casalh %w0, %w3, [%x1]")
+}
+
 fn decode_asm_escapes(s : String) -> String {
   let b = StringBuilder::new()
   let chars = s.to_array()
