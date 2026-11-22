@@ -243,12 +243,31 @@ pub fn printfn(
     // Instructions
     for ins in b.ins {
       sb.write_char('\t')
-      if !ins.to.is_none() {
+      // Port extension: handle multi-output inline asm
+      if ins.asm_outputs.length() > 0 {
+        let mut first = true
+        for j in 0..<ins.asm_outputs.length() {
+          if !first {
+            sb.write_string(", ")
+          }
+          printref(ins.asm_outputs[j], fn_, interner, sb, all_typs)
+          first = false
+        }
+        sb.write_string(" =")
+        first = true
+        for j in 0..<ins.asm_classes.length() {
+          if !first {
+            sb.write_string(",")
+          }
+          sb.write_char(ktoc(ins.asm_classes[j]))
+          first = false
+        }
+        sb.write_string(" ")
+      } else if !ins.to.is_none() {
         printref(ins.to, fn_, interner, sb, all_typs)
         sb.write_string(" =\{ktoc(ins.cls)} ")
       }
-      if ins.op == @types.InlineAsm {
-        // Port extension: asm "text" (%in1, %in2)
+      if ins.op == @types.InlineAsm { // Port extension: asm "text" (%in1, %in2)
         sb.write_string("asm ")
         sb.write_char('"')
         for c in ins.asm_text.to_array() {

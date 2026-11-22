@@ -406,8 +406,23 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
       // reference lexer only knows those: any other keyword was an error when
       // the token was read).
       let to = self.tmpref(self.tokens[self.pos - 1].raw)
+      // Check for multi-output inline asm: %a, %b, %c (port extension)
+      let outputs = self.parse_multi_output_temps(to)
       self.expect(TEq) // =
       let (cls, ty, bh) = self.parsecls()
+      let out_classes : Array[@types.Class] = [cls]
+      if outputs.length() > 1 {
+        for _i in 1..<outputs.length() {
+          self.expect(TCom)
+          let (c2, _t2, b2) = self.parsecls()
+          if b2 >= 0 || c2 == @types.Kx {
+            raise self.error(
+              "multi-output asm: size class must be w, l, s, or d",
+            )
+          }
+          out_classes.push(c2)
+        }
+      }
       let op_tok = self.next()
       let op_name = op_tok.raw
       if op_tok.kind == TId && op_name == "call" {
@@ -416,13 +431,22 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
         return PIns
       }
 
-      if op_tok.kind == TId && (op_name == "atomicloadb" || op_name == "atomicloadh" || op_name == "atomicstoreb" || op_name == "atomicstoreh" || op_name == "atomiccasb" || op_name == "atomiccash") {
+      if op_tok.kind == TId &&
+        (
+          op_name == "atomicloadb" ||
+          op_name == "atomicloadh" ||
+          op_name == "atomicstoreb" ||
+          op_name == "atomicstoreh" ||
+          op_name == "atomiccasb" ||
+          op_name == "atomiccash"
+        ) {
         let (args, _) = self.parse_operands(false)
         let ins = native_atomic_ins(op_name, cls, to, args)
         self.emit_ins(ins)
         return PIns
       }
-      if op_tok.kind == TId && (op_name == "atomicrmwb" || op_name == "atomicrmwh") {
+      if op_tok.kind == TId &&
+        (op_name == "atomicrmwb" || op_name == "atomicrmwh") {
         let sub = self.next().raw
         let (args, _) = self.parse_operands(false)
         let ins = native_atomic_rmw(op_name, sub, cls, to, args)
@@ -479,7 +503,12 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
       }
       // Inline assembly: %r =l asm "text" (%in1, %in2) (port extension).
       if op == @types.InlineAsm {
-        let ins = self.parse_asm_ins(cls, to)
+        let ins = if outputs.length() > 1 {
+          self.parse_asm_ins_multi(outputs, out_classes)
+        } else {
+          // Single output: use original parser
+          self.parse_asm_ins(cls, to)
+        }
         self.emit_ins(ins)
         return PIns
       }
@@ -716,6 +745,90 @@ fn Parser::parse_call(
 }
 
 ///|
+// Parse comma-separated output temporaries for multi-output inline asm (port extension).
+// After parsing first temp at pos-1, check if comma follows. If yes, collect all temps.
+// Returns array of all outputs, or single-element array for single output.
+fn Parser::parse_multi_output_temps(
+  self : Self,
+  first_to : @types.Ref,
+) -> Array[@types.Ref] raise {
+  let outputs : Array[@types.Ref] = [first_to]
+  while self.peek_kind() == TCom {
+    let _ = self.next()
+    self.expect(TTemp)
+    let t = self.tmpref(self.tokens[self.pos - 1].raw)
+    outputs.push(t)
+  }
+  outputs
+}
+
+///|
+// Parse comma-separated classes for multi-output inline asm (port extension).
+// Returns array matching outputs array length.
+fn Parser::parse_multi_output_classes(
+  self : Self,
+  first_cls : @types.Class,
+  count : Int32,
+) -> Array[@types.Class] raise {
+  let classes : Array[@types.Class] = [first_cls]
+  for i in 1..<count {
+    self.expect(TCom)
+    let (cls, ty, bh) = self.parsecls()
+    if bh >= 0 || cls == @types.Kx {
+      raise self.error("multi-output asm: size class must be w, l, s, or d")
+    }
+    classes.push(cls)
+  }
+  classes
+}
+
+///|
+// Parse inline assembly with multiple outputs (port extension).
+// Syntax: %a, %b =l,l asm "text" (%in1, %in2)
+// Outputs are numbered %0, %1, ..., inputs start at %N.
+fn Parser::parse_asm_ins_multi(
+  self : Self,
+  outputs : Array[@types.Ref],
+  classes : Array[@types.Class],
+) -> @types.Ins raise {
+  if self.peek_kind() != TStr {
+    raise self.error("string literal expected after asm")
+  }
+  let tok = self.next()
+  let text = decode_asm_escapes(tok.raw)
+  if text.length() == 0 {
+    raise self.error("empty asm text")
+  }
+  let inputs : Array[@types.Ref] = []
+  if self.peek_kind() == TLpa {
+    let _ = self.next()
+    let first = self.parseref()
+    if first.is_none() {
+      raise self.error("invalid asm operand")
+    }
+    inputs.push(first)
+    while self.peek_kind() == TCom {
+      let _ = self.next()
+      let r = self.parseref()
+      if r.is_none() {
+        raise self.error("invalid asm operand")
+      }
+      inputs.push(r)
+    }
+    self.expect(TRpa)
+  }
+  let fn_ = self.curfn.unwrap()
+  for i in 0..<outputs.length() {
+    if outputs[i].is_tmp() {
+      let t = outputs[i].tmp_val()
+      fn_.tmps[t].cls = classes[i]
+      fn_.tmps[t].width = @types.WFull
+    }
+  }
+  @types.Ins::new_asm_multi(outputs, classes, inputs, text)
+}
+
+///|
 // Parse the body of an inline-assembly instruction (port extension):
 //
 //   asm "dmb ish"
@@ -763,8 +876,13 @@ fn Parser::parse_asm_ins(
 // them so data strings can be emitted verbatim). Inline asm is port-only, so it
 // decodes them itself; \`%%\`/operand substitution happens in the emitter.
 
-
-fn native_atomic_rmw(name : String, sub : String, cls : @types.Class, to : @types.Ref, args : Array[@types.Ref]) -> @types.Ins {
+fn native_atomic_rmw(
+  name : String,
+  sub : String,
+  cls : @types.Class,
+  to : @types.Ref,
+  args : Array[@types.Ref],
+) -> @types.Ins {
   let suffix = if name == "atomicrmwb" { "b" } else { "h" }
   let text = if sub == "add" {
     "ldaddal" + suffix + " %w2, %w0, [%x1]"
@@ -782,7 +900,13 @@ fn native_atomic_rmw(name : String, sub : String, cls : @types.Class, to : @type
   @types.Ins::new_asm_n(cls, to, args, text)
 }
 
-fn native_atomic_ins(name : String, cls : @types.Class, to : @types.Ref, args : Array[@types.Ref]) -> @types.Ins {
+///|
+fn native_atomic_ins(
+  name : String,
+  cls : @types.Class,
+  to : @types.Ref,
+  args : Array[@types.Ref],
+) -> @types.Ins {
   if name == "atomicloadb" {
     return @types.Ins::new_asm_n(cls, to, args, "ldarb %w0, [%x1]")
   }
@@ -796,11 +920,14 @@ fn native_atomic_ins(name : String, cls : @types.Class, to : @types.Ref, args : 
     return @types.Ins::new_asm_n(cls, to, args, "stlrh %w0, [%x1]")
   }
   if name == "atomiccasb" {
-    return @types.Ins::new_asm_n(cls, to, args, "mov %w0, %w2; casalb %w0, %w3, [%x1]")
+    return @types.Ins::new_asm_n(
+      cls, to, args, "mov %w0, %w2; casalb %w0, %w3, [%x1]",
+    )
   }
   @types.Ins::new_asm_n(cls, to, args, "mov %w0, %w2; casalh %w0, %w3, [%x1]")
 }
 
+///|
 fn decode_asm_escapes(s : String) -> String {
   let b = StringBuilder::new()
   let chars = s.to_array()

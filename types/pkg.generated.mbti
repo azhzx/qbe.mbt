@@ -908,11 +908,14 @@ pub(all) struct Ins {
   mut arg1 : Ref
   mut arg2 : Ref
   mut asm_text : String
+  mut asm_outputs : Array[Ref]
+  mut asm_classes : Array[Class]
   mut asm_args : Array[Ref]
 }
 pub fn Ins::load_size(Self) -> Int32
 pub fn Ins::new(Op, Class, Ref, Ref, Ref) -> Self
 pub fn Ins::new_asm(Class, Ref, Ref, Ref, String) -> Self
+pub fn Ins::new_asm_multi(Array[Ref], Array[Class], Array[Ref], String) -> Self
 pub fn Ins::new_asm_n(Class, Ref, Array[Ref], String) -> Self
 pub fn Ins::new_void(Op, Class, Ref, Ref) -> Self
 pub fn Ins::store_size(Self) -> Int32

@@ -537,7 +537,22 @@ fn arm64_emit_asm(st : Arm64EmitState, i : @types.Ins) -> Unit raise {
   // `%N` keeps the temporary's own class.
   let otmps : Array[Int32] = []
   let ocls : Array[@types.Class] = []
-  if !i.to.is_none() {
+  // Port extension: handle multiple outputs in asm_outputs array
+  if i.asm_outputs.length() > 0 {
+    for j in 0..<i.asm_outputs.length() {
+      let out = i.asm_outputs[j]
+      if out.is_none() {
+        continue
+      }
+      if !out.is_tmp() {
+        raise @util.QbeError::Ice(
+          "asm: multi-output operand is not in a register",
+        )
+      }
+      otmps.push(out.tmp_val())
+      ocls.push(i.asm_classes[j])
+    }
+  } else if !i.to.is_none() {
     if !i.to.is_tmp() {
       raise @util.QbeError::Ice("asm: output operand is not in a register")
     }

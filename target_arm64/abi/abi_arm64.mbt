@@ -1269,6 +1269,16 @@ pub fn apple_extsb(fn_ : @types.Fn) -> Unit raise {
           let a = arr[k]
           let copy = @types.Ins::new(a.op, a.cls, a.to, a.arg1, a.arg2)
           copy.asm_text = a.asm_text
+          let outs : Array[@types.Ref] = []
+          for r in a.asm_outputs {
+            outs.push(r)
+          }
+          copy.asm_outputs = outs
+          let ocls : Array[@types.Class] = []
+          for k in a.asm_classes {
+            ocls.push(k)
+          }
+          copy.asm_classes = ocls
           let extra : Array[@types.Ref] = []
           for r in a.asm_args {
             extra.push(r)

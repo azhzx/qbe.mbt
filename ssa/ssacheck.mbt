@@ -32,6 +32,16 @@ fn phicheck(fn_ : @types.Fn, p : @types.Phi, b : Int32, t : @types.Ref) -> Bool 
 // Verify SSA form (C ssacheck)
 // Requires: filluse and SSA construction done
 pub fn ssacheck(fn_ : @types.Fn) -> Unit raise {
+  let asm_defined : Array[Bool] = Array::make(fn_.ntmp(), false)
+  for bid in 0..<fn_.blks.length() {
+    for ins in fn_.blks[bid].ins {
+      for out in ins.asm_outputs {
+        if out.is_tmp() {
+          asm_defined[out.tmp_val()] = true
+        }
+      }
+    }
+  }
   for t in @types.Tmp0..<fn_.ntmp() {
     let tmp = fn_.tmps[t]
     if tmp.ndef > 1 {
@@ -39,7 +49,7 @@ pub fn ssacheck(fn_ : @types.Fn) -> Unit raise {
         "function $\{fn_.name}: \{tmp.name} is defined more than once (SSA)",
       )
     }
-    if tmp.nuse > 0 && tmp.ndef == 0 {
+    if tmp.nuse > 0 && tmp.ndef == 0 && !asm_defined[t] {
       let bu = fn_.blks[tmp.uses[0].blk_id]
       raise @util.QbeError::CompileError(
         "function $\{fn_.name}: \{tmp.name} is used in @\{bu.name} but never defined there (SSA)",

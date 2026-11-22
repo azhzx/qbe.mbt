@@ -48,6 +48,16 @@ fn rval_of(r : @types.Ref) -> Int32 {
 fn ins_copy(i : @types.Ins) -> @types.Ins {
   let c = @types.Ins::new(i.op, i.cls, i.to, i.arg1, i.arg2)
   c.asm_text = i.asm_text
+  let outs : Array[@types.Ref] = []
+  for r in i.asm_outputs {
+    outs.push(r)
+  }
+  c.asm_outputs = outs
+  let ocls : Array[@types.Class] = []
+  for k in i.asm_classes {
+    ocls.push(k)
+  }
+  c.asm_classes = ocls
   let extra : Array[@types.Ref] = []
   for r in i.asm_args {
     extra.push(r)

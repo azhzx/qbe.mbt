@@ -120,6 +120,34 @@ pub fn phiins(fn_ : @types.Fn) -> Unit raise {
             k = k_ref.val
           }
         }
+        for j in 0..<i.asm_outputs.length() {
+          let out = i.asm_outputs[j]
+          if out.eq(@types.Ref::tmp(t)) {
+            if !b.out_set.unwrap().has(t) {
+              if fn_.tmps[t].ndef == 1 {
+                r = @types.Ref::tmp(t)
+              } else {
+                r = refindex(t, fn_)
+              }
+              b.ins[ii].asm_outputs[j] = r
+            } else {
+              if !u.has(id) {
+                u.set(id)
+                work.push(id)
+              }
+              let k_ref : Ref[Int32] = Ref::{ val: k, }
+              let cls = if j < i.asm_classes.length() {
+                i.asm_classes[j]
+              } else {
+                i.cls
+              }
+              if clsmerge(k_ref, cls.code()) {
+                raise @util.QbeError::Ice("invalid input class")
+              }
+              k = k_ref.val
+            }
+          }
+        }
       }
       if !r.is_none() && b.jmp.arg.eq(@types.Ref::tmp(t)) {
         fn_.blks[id].jmp.arg = r
@@ -214,6 +242,18 @@ fn ren_dfs(
         fn_.tmps[r.tmp_val()].visit = t
         stk[t] = np_alloc(pool, r, bid, stk[t])
         b.ins[ii].to = r
+      }
+    }
+    for j in 0..<b.ins[ii].asm_outputs.length() {
+      let out = b.ins[ii].asm_outputs[j]
+      if out.is_tmp() {
+        let t = out.tmp_val()
+        if fn_.tmps[t].visit != 0 {
+          let r = refindex(t, fn_)
+          fn_.tmps[r.tmp_val()].visit = t
+          stk[t] = np_alloc(pool, r, bid, stk[t])
+          b.ins[ii].asm_outputs[j] = r
+        }
       }
     }
   }

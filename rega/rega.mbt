@@ -492,6 +492,27 @@ fn write_slot(st : RState, s : (Int32, Int32, Int32), r : @types.Ref) -> Unit {
 // register, or -1 if the ins has no live-out effect, or -2 if the ins is dead.
 fn doblk_def(st : RState, cur : RMap, last : Int32) -> Int32 {
   let ins = st.buf[last]
+  if ins.asm_outputs.length() > 0 {
+    let mut first = -1
+    for j in 0..<ins.asm_outputs.length() {
+      let out = ins.asm_outputs[j]
+      if out.is_tmp() {
+        let r = out.tmp_val()
+        if r < @types.Tmp0 && (@types.target_cfg.rglob_mask & (1UL << r)) != 0 {
+          continue
+        }
+        let rf = rfree(st, cur, r)
+        if rf == -1 || rf == -2 {
+          continue
+        }
+        ins.asm_outputs[j] = @types.Ref::tmp(rf)
+        if first == -1 {
+          first = rf
+        }
+      }
+    }
+    return first
+  }
   if !ins.to.is_none() {
     let r = ins.to.tmp_val()
     if r < @types.Tmp0 && (@types.target_cfg.rglob_mask & (1UL << r)) != 0 {

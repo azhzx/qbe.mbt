@@ -116,6 +116,17 @@ pub fn filluse(fn_ : @types.Fn) -> Unit raise {
         fn_.tmps[t].ndef = fn_.tmps[t].ndef + 1
         fn_.tmps[t].cls = ins.cls
       }
+      // Extra inline-asm output operands are definitions too (port extension)
+      for m in 0..<ins.asm_outputs.length() {
+        let out = ins.asm_outputs[m]
+        if out.is_tmp() {
+          let t = out.tmp_val()
+          fn_.tmps[t].bid = id
+          fn_.tmps[t].ndef = fn_.tmps[t].ndef + 1
+          fn_.tmps[t].cls = ins.asm_classes[m]
+          fn_.tmps[t].width = @types.WFull
+        }
+      }
       for m in 0..<2 {
         let arg = if m == 0 { ins.arg1 } else { ins.arg2 }
         if arg.is_tmp() {
