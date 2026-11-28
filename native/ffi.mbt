@@ -5,6 +5,11 @@
 // arithmetic can stay in MoonBit.
 
 ///|
+// 1 when stdin is an interactive terminal; the CLI uses this to show help
+// instead of waiting for SSA input on bare `qbe`.
+pub extern "c" fn mbt_native_stdin_is_tty() -> Int32 = "mbt_native_stdin_is_tty"
+
+///|
 // 1 on macOS/aarch64, the only host this backend targets.
 pub extern "c" fn mbt_native_host_supported() -> Int32 = "mbt_native_host_supported"
 

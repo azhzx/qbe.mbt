@@ -20,7 +20,7 @@ async fn cli_fail(msg : String) -> Unit {
 // CLI command specification. @argparse auto-generates -h/--help from this.
 let cmd : @argparse.Command = @argparse.Command(
   "qbe",
-  about="QBE compiler backend (MoonBit port) — targets: amd64_sysv (default), amd64_win, wasm, rv64, la64, arm64; --run FUNC[,ARG]... interprets the SSA directly",
+  about="QBE compiler backend (MoonBit port) — targets: amd64_sysv (default), amd64_win, wasm, rv64, la64, arm64; --run FUNC[,ARG]... or --run FILE.ssa interprets the SSA directly",
   options=[
     // main.c's getopt accepts -o/-t/-d repeatedly; the last -o and -t win and
     // every -d flag byte accumulates. Append keeps the occurrences in order.
@@ -40,7 +40,10 @@ let cmd : @argparse.Command = @argparse.Command(
       short='d',
       action=@argparse.OptionAction::Append,
     ),
-    @argparse.OptionArg("run"),
+    @argparse.OptionArg(
+      "run",
+      about="interpret the SSA: FUNC[,ARG]... or FILE.ssa (entry main)",
+    ),
     @argparse.OptionArg("emit"),
     @argparse.OptionArg(
       "jit",
@@ -69,9 +72,48 @@ let cmd : @argparse.Command = @argparse.Command(
   positionals=[
     @argparse.PositionArg("file", num_args=@argparse.ValueRange(lower=0)),
   ],
-  // QBE treats a missing file operand as stdin rather than showing help.
+  // No argument on a terminal shows help (see wants_interactive_help); piped
+  // input with no argument still reads stdin, as upstream QBE does.
   arg_required_else_help=false,
 )
+
+///|
+// ASCII banner shown by `qbe --help` and by a bare `qbe` on a terminal.
+let help_art : String =
+  #|  ██████╗ ██████╗ ███████╗    ███╗   ███╗██████╗ ████████╗
+  #| ██╔═══██╗██╔══██╗██╔════╝    ████╗ ████║██╔══██╗╚══██╔══╝
+  #| ██║   ██║██████╔╝█████╗      ██╔████╔██║██████╔╝   ██║
+  #| ██║▄▄ ██║██╔══██╗██╔══╝      ██║╚██╔╝██║██╔══██╗   ██║
+  #| ╚██████╔╝██████╔╝███████╗    ██║ ╚═╝ ██║██████╔╝   ██║
+  #|  ╚══▀▀═╝ ╚═════╝ ╚══════╝    ╚═╝     ╚═╝╚═════╝    ╚═╝
+  #|                      Qbe.mbt
+
+///|
+fn help_text() -> String {
+  help_art + "\n\n" + cmd.render_help()
+}
+
+///|
+// A bare `qbe` on an interactive terminal prints help instead of blocking on
+// stdin; piped input still compiles, as upstream QBE does.
+fn wants_interactive_help(argv : Array[String]) -> Bool {
+  if argv.length() <= 1 && @native.mbt_native_stdin_is_tty() != 0 {
+    return true
+  }
+  for i in 1..<argv.length() {
+    if argv[i] == "-h" || argv[i] == "--help" {
+      return true
+    }
+  }
+  false
+}
+
+///|
+// `--run FILE.ssa` is shorthand for `--run main FILE.ssa` when no positional
+// file was given. A comma means it is still the FUNC,ARG... spelling.
+fn run_file_shorthand(file_args : Array[String], spec : String) -> Bool {
+  file_args.length() == 0 && !spec.contains(",") && spec.has_suffix(".ssa")
+}
 
 ///|
 // Parse one `--run` value: "func" or "func,arg1,arg2..." where each arg is
@@ -361,6 +403,12 @@ async fn run_asm(
 
 ///|
 async fn run_cli() -> Unit {
+  // A bare `qbe` on a terminal, or -h/--help, prints the banner plus the
+  // generated help. Piped input with no arguments still reads stdin.
+  if wants_interactive_help(@env.args()) {
+    @util.iprint(help_text())
+    return
+  }
   let parsed = cmd.parse() catch {
     e => {
       cli_fail("\{e}\n")
@@ -451,23 +499,31 @@ async fn run_cli() -> Unit {
     Some(true) => false
     _ => true
   }
-  let files = input_files(
-    match parsed.values.get("file") {
-      Some(arr) => arr
-      None => []
-    },
-  )
+  let file_args = match parsed.values.get("file") {
+    Some(arr) => arr
+    None => []
+  }
+  let files = input_files(file_args)
   // --run mode: interpret the SSA directly instead of emitting assembly
   match parsed.values.get("run") {
     Some(runs) if runs.length() > 0 => {
-      let (entry, run_args) = match parse_run_spec(runs[0]) {
-        Ok(spec) => spec
-        Err(msg) => {
-          cli_fail("error: \{msg}\n")
-          return
+      // \`--run FILE.ssa\` is shorthand for \`--run main FILE.ssa\`; the
+      // positional-file spelling (\`--run FUNC FILE.ssa\`) still works.
+      let spec = runs[0]
+      let file_mode = run_file_shorthand(file_args, spec)
+      let (entry, run_args, run_files) = if file_mode {
+        ("main", ([] : Array[@interp.InterpValue]), [spec])
+      } else {
+        let (entry, run_args) = match parse_run_spec(spec) {
+          Ok(spec) => spec
+          Err(msg) => {
+            cli_fail("error: \{msg}\n")
+            return
+          }
         }
+        (entry, run_args, files)
       }
-      for file in files {
+      for file in run_files {
         let source = read_source(file) catch {
           _ => {
             cli_fail("cannot open '\{file}'\n")

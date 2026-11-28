@@ -82,3 +82,23 @@ test "input_files: no positional arguments select stdin" {
   assert_eq(input_files([]), ["-"])
   assert_eq(input_files(["a.ssa", "-"]), ["a.ssa", "-"])
 }
+
+///|
+test "wants_interactive_help: -h and --help" {
+  assert_true(wants_interactive_help(["qbe", "-h"]))
+  assert_true(wants_interactive_help(["qbe", "--help"]))
+}
+
+///|
+test "wants_interactive_help: normal arguments do not request help" {
+  assert_true(!wants_interactive_help(["qbe", "-t", "wasm", "a.ssa"]))
+  assert_true(!wants_interactive_help(["qbe", "a.ssa"]))
+}
+
+///|
+test "run_file_shorthand: file only when no positional file and no funcaregs" {
+  assert_true(run_file_shorthand([], "prog.ssa"))
+  assert_true(!run_file_shorthand(["prog.ssa"], "prog.ssa"))
+  assert_true(!run_file_shorthand([], "fact,10"))
+  assert_true(!run_file_shorthand([], "fact"))
+}

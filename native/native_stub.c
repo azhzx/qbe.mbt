@@ -226,6 +226,11 @@ int64_t mbt_native_sym(moonbit_bytes_t name) {
   return (int64_t)(uintptr_t)dlsym(RTLD_DEFAULT, (const char *)name);
 }
 
+MOONBIT_FFI_EXPORT
+int32_t mbt_native_stdin_is_tty(void) {
+  return isatty(0);
+}
+
 /* ---- calling code addresses ------------------------------------------- */
 
 MOONBIT_FFI_EXPORT

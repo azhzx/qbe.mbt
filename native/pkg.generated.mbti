@@ -66,6 +66,8 @@ pub fn mbt_native_read_file(Bytes) -> Bytes
 
 pub fn mbt_native_run(Bytes) -> Int32
 
+pub fn mbt_native_stdin_is_tty() -> Int32
+
 pub fn mbt_native_sym(Bytes) -> Int64
 
 pub fn mbt_native_temp(Bytes) -> Bytes
