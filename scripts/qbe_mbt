@@ -1,0 +1,28 @@
+#!/bin/sh
+# qbe_mbt: build the MoonBit QBE port and run its CLI.
+# Invoked through a symlink (e.g. ~/.local/bin/qbe_mbt); resolve the real
+# script so the checkout is found regardless of the symlink location.
+set -eu
+
+src="$0"
+while [ -h "$src" ]; do
+  dir=$(CDPATH= cd -- "$(dirname -- "$src")" && pwd)
+  src=$(readlink "$src")
+  case "$src" in
+    /*) ;;
+    *) src="$dir/$src" ;;
+  esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$src")/.." && pwd)
+
+export PATH="${HOME}/.moon/bin:${PATH:-/usr/bin:/bin}"
+cd "$root"
+
+# Incremental build; keep stdout quiet on success, show the compiler output on
+# failure so the user sees the real error.
+if ! moon build --target native --release -q >/dev/null 2>&1; then
+  moon build --target native --release
+  exit 1
+fi
+
+exec "$root/_build/native/release/build/cmd/main/main.exe" "$@"
