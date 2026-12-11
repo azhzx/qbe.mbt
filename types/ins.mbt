@@ -24,6 +24,10 @@ pub(all) struct Ins {
   // numbers are all outputs first, then arg1, arg2, then this array in order.
   // Every pass that scans arg1/arg2 for uses must scan this too.
   mut asm_args : Array[Ref]
+  // Unwind landing-pad block id for a call that may unwind (port extension,
+  // op == Call). -1 means the call cannot unwind. The emitter records the
+  // call-site -> landing-pad mapping in the function's LSDA.
+  mut unwind : Int32
 }
 
 ///|
@@ -38,6 +42,7 @@ pub fn Ins::new(op : Op, cls : Class, to : Ref, arg1 : Ref, arg2 : Ref) -> Ins {
     asm_outputs: [],
     asm_classes: [],
     asm_args: [],
+    unwind: -1,
   }
 }
 
@@ -77,6 +82,7 @@ pub fn Ins::new_void(op : Op, cls : Class, arg1 : Ref, arg2 : Ref) -> Ins {
     asm_outputs: [],
     asm_classes: [],
     asm_args: [],
+    unwind: -1,
   }
 }
 
@@ -101,6 +107,7 @@ pub fn Ins::new_asm(
     asm_outputs: [],
     asm_classes: [],
     asm_args: [],
+    unwind: -1,
   }
 }
 
@@ -130,6 +137,7 @@ pub fn Ins::new_asm_n(
     asm_outputs: [],
     asm_classes: [],
     asm_args: extra,
+    unwind: -1,
   }
 }
 
@@ -168,6 +176,7 @@ pub fn Ins::new_asm_multi(
     asm_outputs: outputs,
     asm_classes: out_classes,
     asm_args: extra_inputs,
+    unwind: -1,
   }
 }
 

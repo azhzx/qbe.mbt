@@ -613,7 +613,14 @@ fn doblk(st : RState, b : @types.Blk, cur : RMap) -> Unit raise {
       continue
     }
     // try to change the register of a hinted temporary if rf is available
-    if rf != -1 {
+    //
+    // A landing pad is entered with the exception object in x0, before any
+    // instruction of the block runs. The hinted-copy rewrite below emits a
+    // copy immediately before the current instruction (buffers are reversed
+    // on emission), and that copy can write x0 -- clobbering the exception
+    // object before the landingpad reads it. Never insert anything before a
+    // landingpad.
+    if rf != -1 && ins.op != @types.Landingpad {
       let t = cur.w[rf]
       if t != 0 {
         if !cur.b.has(rf) && hint(st, t) == rf {
@@ -643,6 +650,21 @@ fn doblk(st : RState, b : @types.Blk, cur : RMap) -> Unit raise {
     }
   }
   let nb = emit_block(st)
+  // A landing pad is entered by the platform unwinder with the exception
+  // object in x0, before the first instruction of the block executes. The
+  // register allocator may schedule a copy in front of it (the copy can even
+  // write x0), so force the landingpad to be the first instruction.
+  let mut lp = -1
+  for k in 0..<nb.length() {
+    if nb[k].op == @types.Landingpad {
+      lp = k
+      break
+    }
+  }
+  if lp > 0 {
+    let lpi = nb.remove(lp)
+    nb.insert(0, lpi)
+  }
   b.ins.clear()
   for x in nb {
     b.ins.push(x)

@@ -533,7 +533,36 @@ fn format_compile_error(e : @util.QbeError) -> String {
 pub fn qbe_compile_asm(il : Bytes, gas : Bytes) -> Bytes {
   // Clear stale diagnostics so an empty result unambiguously means failure.
   set_error("")
-  match @qbe.compile_arm64(bytes_to_string(il), gas=bytes_to_string(gas)) {
+  // The FFI emitter has no CLI flags; enable the DWARF CFI extensions whenever
+  // the IL carries debug locations so unwinding has .eh_frame to walk.
+  let il_text = bytes_to_string(il)
+  // CFI is needed whenever the module carries unwind call sites: without a
+  // frame description the unwinder has to fall back to the frame-pointer chain,
+  // which loses frames whose cleanup it should run. (Call-site tables are still
+  // emitted per function; this only widens .cfi_* to every function.)
+  if il_text.contains("dbgloc") || il_text.contains("unwind @") {
+    @util.set_debug_info(true)
+  }
+  match @qbe.compile_arm64(il_text, gas=bytes_to_string(gas)) {
+    Ok(s) => @utf8.encode(s)
+    Err(e) => {
+      set_error(format_compile_error(e))
+      @utf8.encode("")
+    }
+  }
+}
+
+///|
+// Debug entry point: compile and return the per-pass IL dump for the requested
+// flags (QBE's -d letters, e.g. "pal". Empty bytes on failure.
+#export_name("qbe_compile_asm_debug")
+pub fn qbe_compile_asm_debug(il : Bytes, flags : Bytes) -> Bytes {
+  set_error("")
+  let il_text = bytes_to_string(il)
+  if il_text.contains("dbgloc") || il_text.contains("unwind @") {
+    @util.set_debug_info(true)
+  }
+  match @qbe.compile_arm64_debug(il_text, bytes_to_string(flags), apple=true) {
     Ok(s) => @utf8.encode(s)
     Err(e) => {
       set_error(format_compile_error(e))
@@ -569,4 +598,28 @@ pub fn qbe_compile_object(il : Bytes) -> Bytes {
   } noraise {
     b => b
   }
+}
+
+///|
+// Diagnostic entry point: describe the parsed CFG of every function.
+#export_name("qbe_dump_cfg")
+pub fn qbe_dump_cfg(il : Bytes) -> Bytes {
+  set_error("")
+  let il_text = bytes_to_string(il)
+  let s = try @qbe.dump_cfg(il_text) catch {
+    e => {
+      set_error("\{e}")
+      ""
+    }
+  } noraise {
+    s => s
+  }
+  @utf8.encode(s)
+}
+
+///|
+// Diagnostic: enable per-stage tracing of the pipeline.
+#export_name("qbe_set_ssa_dbg")
+pub fn qbe_set_ssa_dbg(on : Int) -> Unit {
+  @qbe.set_ssa_dbg(on != 0)
 }

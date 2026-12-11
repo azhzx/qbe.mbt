@@ -1208,6 +1208,21 @@ let optab : Array[OpInfo] = [
     false,
     (0, 0, 0),
   ),
+  // Exception handling (port extensions; no upstream counterpart).
+  mk(
+    "landingpad",
+    cls(["x", "x", "x", "x"]),
+    cls(["x", "x", "x", "x"]),
+    false,
+    (0, 0, 0),
+  ),
+  mk(
+    "resume",
+    cls(["l", "l", "l", "l"]),
+    cls(["x", "x", "x", "x"]),
+    false,
+    (0, 0, 0),
+  ),
 ]
 
 ///|
@@ -1393,6 +1408,8 @@ pub fn Op::from_index(i : Int32) -> Op {
     160 => Argub
     161 => Argsh
     162 => Arguh
+    163 => Landingpad
+    164 => Resume
     _ => Oxxx
   }
 }
@@ -1564,6 +1581,8 @@ pub fn Op::index(self : Op) -> Int32 {
     Argub => 160
     Argsh => 161
     Arguh => 162
+    Landingpad => 163
+    Resume => 164
   }
 }
 

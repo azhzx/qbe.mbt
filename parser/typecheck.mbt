@@ -141,7 +141,7 @@ fn Parser::typecheck(self : Self, fn_ : @types.Fn) -> Unit raise {
         }
         if !tc_usecheck(r, k, fn_) {
           raise self.error(
-            "invalid type for \{if n2 == 1 { "second" } else { "first" }} operand %\{fn_.tmps[r.tmp_val()].name} in \{i.op.name()}",
+            "invalid type for \{if n2 == 1 { "second" } else { "first" }} operand %\{fn_.tmps[r.tmp_val()].name} in \{i.op.name()} of \{fn_.name}",
           )
         }
       }

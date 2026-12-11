@@ -63,6 +63,9 @@ fn ins_copy(i : @types.Ins) -> @types.Ins {
     extra.push(r)
   }
   c.asm_args = extra
+  // Port extension: a shallow copy must carry the landing pad too, otherwise
+  // code motion silently turns an unwindable call into a non-unwinding one.
+  c.unwind = i.unwind
   c
 }
 
@@ -1687,8 +1690,26 @@ fn rebuildcfg(st : GState) -> Unit raise {
   for x in fn_.rpo {
     old_rpo.push(x)
   }
+  // Where every temp was defined before the CFG is rebuilt. dedupjmp can
+  // collapse a jnz into a jmp, which makes the untaken arm unreachable; the
+  // definitions it held then vanish from def_order and filluse stops counting
+  // them.
+  let def_blk : Array[Int32] = Array::make(fn_.ntmp(), -1)
+  let def_idx : Array[Int32] = Array::make(fn_.ntmp(), -1)
+  for b_id in old_rpo {
+    let b = fn_.blks[b_id]
+    for idx in 0..<b.ins.length() {
+      let i = b.ins[idx]
+      if i.to.is_tmp() {
+        def_blk[i.to.tmp_val()] = b_id
+        def_idx[i.to.tmp_val()] = idx
+      }
+    }
+  }
   @cfg.fillcfg(fn_)
   let s_id = fn_.start_id
+  // C rebuildcfg: rescue the canonical instructions (gvndup(i,0) == i) of
+  // killed blocks into the start block.
   for b_id in old_rpo {
     let b = fn_.blks[b_id]
     if b.rpo_id >= 0 {
@@ -1707,11 +1728,76 @@ fn rebuildcfg(st : GState) -> Unit raise {
       }
     }
   }
+  // That only covers canonical, non-pinned instructions. Close the remaining
+  // hole: a temp that is still used by a reachable block but defined in a
+  // killed one must keep a definition, otherwise ssacheck reports it as used
+  // but never defined and later passes dereference an undefined temp. The
+  // defining instruction is pure (any instruction that produces a temp and is
+  // not pinned), so hoisting it to the start block preserves its meaning.
+  // Dependencies are pulled along until nothing changes.
+  let used : Array[Bool] = Array::make(fn_.ntmp(), false)
+  for b_id in fn_.def_order {
+    let b = fn_.blks[b_id]
+    for p in b.phi {
+      if p.to.is_tmp() {
+        for a in p.args {
+          if a.value.is_tmp() {
+            used[a.value.tmp_val()] = true
+          }
+        }
+      }
+    }
+    for i in b.ins {
+      if i.arg1.is_tmp() {
+        used[i.arg1.tmp_val()] = true
+      }
+      if i.arg2.is_tmp() {
+        used[i.arg2.tmp_val()] = true
+      }
+      for a in i.asm_args {
+        if a.is_tmp() {
+          used[a.tmp_val()] = true
+        }
+      }
+    }
+  }
+  let mut changed = true
+  while changed {
+    changed = false
+    for t in @types.Tmp0..<fn_.ntmp() {
+      if !used[t] {
+        continue
+      }
+      let db = def_blk[t]
+      if db < 0 {
+        continue
+      }
+      if fn_.blks[db].rpo_id >= 0 {
+        continue
+      }
+      let i = fn_.blks[db].ins[def_idx[t]]
+      if op_pinned(i) {
+        continue
+      }
+      let mut present = false
+      for r in fn_.blks[s_id].ins {
+        if r.to.is_tmp() && r.to.tmp_val() == t {
+          present = true
+        }
+      }
+      if !present {
+        fn_.blks[s_id].ins.push(ins_copy(i))
+        changed = true
+      }
+      if i.arg1.is_tmp() {
+        used[i.arg1.tmp_val()] = true
+      }
+      if i.arg2.is_tmp() {
+        used[i.arg2.tmp_val()] = true
+      }
+    }
+  }
 }
-
-// ---------------------------------------------------------------------------
-// Pass entry point
-// ---------------------------------------------------------------------------
 
 ///|
 // Global value numbering (C gvn.c).  Requires rpo/pred/ssa/use/dom; this port
@@ -1745,8 +1831,20 @@ pub fn gvn(
   let tbl : Array[@types.Ins?] = Array::make(tlen, None)
   st.tbl = tbl
   build_def_idx(st)
+  let lp = @cfg.lp_blocks(fn_)
   for b_id in fn_.rpo {
     let b = fn_.blks[b_id]
+    if lp[b_id] {
+      // A landing pad is entered by the unwinder, not by the domination tree.
+      // Reusing an instruction from another block here makes the pad read a
+      // value that only survives if it stays live across the call that
+      // unwound, which spill does not model: the register is clobbered and the
+      // cleanup (a Drop of the landing-pad payload, for example) reads garbage.
+      // Restrict such blocks to local value numbering.
+      for k in 0..<st.tbl.length() {
+        st.tbl[k] = None
+      }
+    }
     dedupphi(st, b)
     for idx in 0..<b.ins.length() {
       dedupins(st, b, idx)

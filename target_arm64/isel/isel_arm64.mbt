@@ -166,57 +166,23 @@ fn arm64_fixarg(
   r : @types.Ref,
   k : @types.Class,
   phi : Bool,
-) -> @types.Ref raise {
+) -> @types.Ref {
   let r0 = r
   if r0.is_con() {
     let c = st.fn_.cons[r0.con_val()]
     if c.kind == @types.CAddr && (c.is_ext() || (st.apple && c.is_thr())) {
       // C arm64/isel.c fixarg: GOT/TLS addresses first split the offset into
-      // an add, then (Apple thread symbols) resolve through TLV.
+      // an add, then copy the symbol address itself. Apple thread symbols
+      // deliberately stop at the TLV descriptor here: resolving the descriptor
+      // to the per-thread copy is a call, and the codegen emits it as one
+      // (_qbe_mbt_tls_addr) so that it is a normal IL call the register
+      // allocator knows about.
       let r1 = arm64_isel_newtmp(st, @types.Kl)
       let mut rr1 = r1
       if c.bits.i != 0L {
         let r2 = arm64_isel_newtmp(st, @types.Kl)
         let r3 = arm64_isel_getcon(st, c.bits.i)
         arm64_isel_emit(st, @types.Ins::new(@types.Add, @types.Kl, r1, r2, r3))
-        rr1 = r2
-      }
-      if st.apple && c.is_thr() {
-        arm64_isel_emit(
-          st,
-          @types.Ins::new(
-            @types.Copy,
-            @types.Kl,
-            rr1,
-            @types.Ref::tmp(@types.ARM64_R0),
-            @types.Ref::none(),
-          ),
-        )
-        rr1 = arm64_isel_newtmp(st, @types.Kl)
-        let r2 = arm64_isel_newtmp(st, @types.Kl)
-        arm64_isel_emit(
-          st,
-          @types.Ins::new_void(
-            @types.Call,
-            @types.Kw,
-            rr1,
-            @types.Ref::call(33),
-          ),
-        )
-        arm64_isel_emit(
-          st,
-          @types.Ins::new(
-            @types.Copy,
-            @types.Kl,
-            @types.Ref::tmp(@types.ARM64_R0),
-            r2,
-            @types.Ref::none(),
-          ),
-        )
-        arm64_isel_emit(
-          st,
-          @types.Ins::new(@types.Load, @types.Kl, rr1, r2, @types.Ref::none()),
-        )
         rr1 = r2
       }
       let cc = @types.Con::{

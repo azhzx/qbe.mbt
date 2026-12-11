@@ -595,6 +595,20 @@ fn Parser::parseline(self : Self, ps : PState) -> PState raise {
         )
         return PIns
       }
+      if op == @types.Resume {
+        // Exception handling (port extension): resume %exc rethrows via
+        // _Unwind_Resume. Lowered in the arm64 emitter.
+        let (args, _) = self.parse_operands(false)
+        self.emit_ins(
+          @types.Ins::new_void(
+            @types.Resume,
+            @types.Kw,
+            operand(args, 0),
+            @types.Ref::none(),
+          ),
+        )
+        return PIns
+      }
       if op.is_store() {
         // Store instruction: storew value, addr
         let (args, _) = self.parse_operands(false)
@@ -741,6 +755,14 @@ fn Parser::parse_call(
     (cls, @types.Ref::none())
   }
   let ins = @types.Ins::new(@types.Call, call_cls, to, callee, arg2)
+  // Port extension: an optional `unwind @L` after the argument list marks the
+  // landing pad for this call. The emitter records the call-site -> landing-pad
+  // mapping in the function's LSDA.
+  if self.peek_kind() == TId && self.tokens[self.pos].raw == "unwind" {
+    let _ = self.next()
+    self.expect(TLoc)
+    ins.unwind = self.findblk(self.tokens[self.pos - 1].raw)
+  }
   self.emit_ins(ins)
 }
 

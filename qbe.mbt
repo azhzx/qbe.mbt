@@ -1151,3 +1151,24 @@ pub fn compile_win_debug(
     r => Ok(r)
   }
 }
+///|
+// Diagnostic: parse the IL and describe the control-flow graph of every
+// function (block names, jump successors, RPO). Used to debug SSA failures
+// whose message alone does not reveal which block the parser actually built.
+pub fn dump_cfg(text : String) -> String raise {
+  let (funcs, _datas, _order, _typs, _interner) = parse_module(text, "<input>")
+  let out = StringBuilder::new()
+  for fn_ in funcs {
+    out.write_string("function \{fn_.name} start=\{fn_.start_id} nblk=\{fn_.blks.length()}\n")
+    for b in fn_.blks {
+      out.write_string("  @\{b.name} s1=\{b.jmp.s1} s2=\{b.jmp.s2} idom=\{b.idom}\n")
+    }
+    @cfg.fillrpo(fn_)
+    out.write_string("  rpo:")
+    for r in fn_.rpo {
+      out.write_string(" @\{fn_.blks[r].name}")
+    }
+    out.write_string("\n")
+  }
+  out.to_string()
+}

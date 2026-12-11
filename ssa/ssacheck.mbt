@@ -51,8 +51,23 @@ pub fn ssacheck(fn_ : @types.Fn) -> Unit raise {
     }
     if tmp.nuse > 0 && tmp.ndef == 0 && !asm_defined[t] {
       let bu = fn_.blks[tmp.uses[0].blk_id]
+      let u = tmp.uses[0]
+      let where_ = if u.ins_idx >= 0 && u.ins_idx < bu.ins.length() {
+        "op=" + bu.ins[u.ins_idx].op.name()
+      } else {
+        "jmp arg"
+      }
+      let mut rpo_names = ""
+      for r in fn_.rpo {
+        rpo_names = rpo_names + "@" + fn_.blks[r].name + " "
+      }
+      let mut use_list = ""
+      for uu in tmp.uses {
+        use_list = use_list +
+          "@" + fn_.blks[uu.blk_id].name + "(" + (uu.ins_idx).to_string() + ") "
+      }
       raise @util.QbeError::CompileError(
-        "function $\{fn_.name}: \{tmp.name} is used in @\{bu.name} but never defined there (SSA)",
+        "function $\{fn_.name}: \{tmp.name} is used in @\{bu.name} but never defined there (SSA) [nuse=\{tmp.nuse} \{where_} start=\{fn_.start_id} rpo=\{rpo_names} uses=\{use_list}]",
       )
     }
   }

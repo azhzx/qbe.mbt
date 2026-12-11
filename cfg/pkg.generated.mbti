@@ -33,6 +33,8 @@ pub fn getalias(@types.Ref, @types.Fn) -> @types.AliasInfo
 
 pub fn loopiter(@types.Fn, (Int32, Int32) -> Unit) -> Unit
 
+pub fn lp_blocks(@types.Fn) -> Array[Bool]
+
 pub fn simplcfg(@types.Fn, Bool, @util.Interner, Array[@types.Typ]) -> String raise
 
 pub fn simpljmp(@types.Fn) -> Unit

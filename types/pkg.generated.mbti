@@ -911,6 +911,7 @@ pub(all) struct Ins {
   mut asm_outputs : Array[Ref]
   mut asm_classes : Array[Class]
   mut asm_args : Array[Ref]
+  mut unwind : Int32
 }
 pub fn Ins::load_size(Self) -> Int32
 pub fn Ins::new(Op, Class, Ref, Ref, Ref) -> Self
@@ -1135,6 +1136,8 @@ pub(all) enum Op {
   Xselfuo
   Argv
   InlineAsm
+  Landingpad
+  Resume
 }
 pub fn Op::ext_width_idx(Self) -> Int32
 pub fn Op::from_index(Int32) -> Self

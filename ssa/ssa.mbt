@@ -56,6 +56,12 @@ fn np_free(pool : NamePool, idx : Int32) -> Unit {
 pub fn phiins(fn_ : @types.Fn) -> Unit raise {
   let nb = fn_.nblk()
   let nt = fn_.ntmp()
+  // Port extension: a landing-pad block is a successor of the calling block, but
+  // it is entered by the unwinder, so it must not receive phis. Its values come
+  // from the dominator chain (the calling block), which is exactly the machine
+  // state the unwinder resumes with, and fixphis() has no jump edge that could
+  // justify a phi argument for it.
+  let lp = @cfg.lp_blocks(fn_)
   let u = @types.BSet::new(nb)
   let defs = @types.BSet::new(nb)
   // LIFO worklist, mirroring cfg.c's `*--bp` / `*bp++` stack.
@@ -163,7 +169,7 @@ pub fn phiins(fn_ : @types.Fn) -> Unit raise {
       for f in fn_.blks[b_id].fron {
         if fn_.blks[f].visit == 0 {
           fn_.blks[f].visit = 1
-          if fn_.blks[f].in_set.unwrap().has(t) {
+          if fn_.blks[f].in_set.unwrap().has(t) && !lp[f] {
             let p = @types.Phi::new(@types.Ref::tmp(t), @types.Kw)
             p.cls = @types.Class::from_code(k)
             // C phiins prepends: p->link = a->phi; a->phi = p;

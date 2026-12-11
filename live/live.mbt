@@ -78,6 +78,18 @@ pub fn filllive(fn_ : @types.Fn, print_dbg : Bool) -> String {
         liveon(v, bid, fn_.blks[b.jmp.s2], fn_)
         ignore(out.union(v))
       }
+      // An unwind edge is a successor for liveness too: the landing pad reads
+      // the values the call has to keep alive, so anything live in it must stay
+      // live across the call (otherwise spill leaves it in a caller-saved
+      // register and the cleanup reads garbage).
+      for ins in b.ins {
+        if ins.op == @types.Call &&
+          ins.unwind >= 0 &&
+          ins.unwind < fn_.blks.length() {
+          liveon(v, bid, fn_.blks[ins.unwind], fn_)
+          ignore(out.union(v))
+        }
+      }
       if !out.equal(old) {
         chg = true
       }

@@ -179,6 +179,8 @@ fn run_frontend_passes(
   @cfg.fillcfg(fn_)
   // simplcfg (cfg.c): -dC.
   out.write_string(@cfg.simplcfg(fn_, dbg.c, interner, typs))
+  @cfg.fillcfg(fn_)
+  @ssa.filluse(fn_)
   @ssa.filluse(fn_)
   @cfg.filldom(fn_)
   out.write_string(@gvn.gcm(fn_, dbg.g, interner, typs))
@@ -874,5 +876,38 @@ fn validate_wasm_module(
         }
       }
     }
+  }
+}
+
+///|
+// Diagnostic: when set, print each pipeline stage (and the function IL before
+// every SSA check) to stdout. Used to find which pass breaks an invariant.
+let ssa_dbg : Array[Bool] = [false]
+
+///|
+pub fn set_ssa_dbg(b : Bool) -> Unit {
+  ssa_dbg[0] = b
+}
+
+///|
+pub fn dbg_on() -> Bool {
+  ssa_dbg[0]
+}
+
+///|
+///|
+// Diagnostic: print the CFG size at a pipeline stage (gated by set_ssa_dbg).
+fn dbg_rpo(fn_ : @types.Fn, name : String) -> Unit {
+  if ssa_dbg[0] {
+    @cfg.fillrpo(fn_)
+    println(
+      "== \{name}: nblk=\{fn_.blks.length()} def_order=\{fn_.def_order.length()} rpo=\{fn_.rpo.length()}",
+    )
+  }
+}
+
+fn dbg_stage(name : String) -> Unit {
+  if ssa_dbg[0] {
+    println("== stage \{name}")
   }
 }

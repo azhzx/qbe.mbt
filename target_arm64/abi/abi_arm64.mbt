@@ -653,6 +653,11 @@ fn arm64_selcall(
     callins.arg1,
     arm64_call_ref(cty),
   )
+  // Port extension: emit() builds a fresh Ins, which would drop the landing pad
+  // recorded by the parser ("... unwind @L"). arm64_selcall's Call is the only
+  // rebuilt Call in the arm64 pipeline, so restoring it here is enough; every
+  // other pass (isel, spill, rega) moves the same Ins object along.
+  st.buf[st.buf.length() - 1].unwind = callins.unwind
   if (cty & (1 << 13)) != 0 {
     // struct return argument
     arm64_emit(

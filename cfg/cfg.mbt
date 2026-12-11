@@ -3,6 +3,47 @@
 // Provides: fillpreds, fillrpo, filldom, fillfron, fillloop, simpljmp
 
 ///|
+// Landing-pad blocks of the unwindable calls in one block (port extension),
+// without duplicates and without the blocks the jump already targets.
+fn unwind_targets(b : @types.Blk, s1 : Int32, s2 : Int32) -> Array[Int32] {
+  let out : Array[Int32] = []
+  for ins in b.ins {
+    if ins.op == @types.Call && ins.unwind >= 0 {
+      let lp = ins.unwind
+      if lp != s1 && lp != s2 && !out.contains(lp) {
+        out.push(lp)
+      }
+    }
+  }
+  out
+}
+
+///|
+// Blocks that some call unwinds to (port extension: unwind landing pads).
+pub fn lp_blocks(f : @types.Fn) -> Array[Bool] {
+  let lp : Array[Bool] = Array::make(f.blks.length(), false)
+  for id in f.def_order {
+    for ins in f.blks[id].ins {
+      if ins.op == @types.Call && ins.unwind >= 0 && ins.unwind < lp.length() {
+        lp[ins.unwind] = true
+      }
+    }
+  }
+  lp
+}
+
+///|
+// Whether block b has a call that unwinds to landing pad target.
+fn block_unwinds_to(b : @types.Blk, target : Int32) -> Bool {
+  for ins in b.ins {
+    if ins.op == @types.Call && ins.unwind == target {
+      return true
+    }
+  }
+  false
+}
+
+///|
 // Fill predecessor information for all blocks in a function (C fillpreds).
 pub fn fillpreds(f : @types.Fn) -> Unit {
   // The iteration order is the link chain (def_order); when it has not been
@@ -32,6 +73,13 @@ pub fn fillpreds(f : @types.Fn) -> Unit {
     if s2 >= 0 && s2 < f.blks.length() && s2 != s1 {
       f.blks[s2].npred = f.blks[s2].npred + 1
     }
+    // Port extension: an unwind landing pad is a second successor of the block
+    // that calls, exactly like an invoke in LLVM. It must appear here or the
+    // block would have no dominator and ssa construction would never rename its
+    // definitions (ssacheck then rejects the landingpad temp as undefined).
+    for lp in unwind_targets(b, s1, s2) {
+      f.blks[lp].npred = f.blks[lp].npred + 1
+    }
   }
   // Add predecessor entries
   for i in 0..<chain.length() {
@@ -43,6 +91,9 @@ pub fn fillpreds(f : @types.Fn) -> Unit {
     }
     if s2 >= 0 && s2 < f.blks.length() && s2 != s1 {
       f.blks[s2].pred.push(chain[i])
+    }
+    for lp in unwind_targets(b, s1, s2) {
+      f.blks[lp].pred.push(chain[i])
     }
   }
 }
@@ -74,6 +125,16 @@ fn rpo_dfs(f : @types.Fn, blk_id : Int32, post_order : Array[Int32]) -> Unit {
   }
   if s2 >= 0 && s2 != s1 {
     rpo_dfs(f, s2, post_order)
+  }
+  // Port extension: a landing-pad block is entered by the unwinder, not by a
+  // jump, so nothing in the jump graph reaches it. Walk the unwind targets too,
+  // otherwise fillrpo deletes the landing pad (and its cleanup code) as
+  // unreachable. They are deliberately not added to the predecessor lists: no
+  // value flows from the call block into a landing pad.
+  for ins in b.ins {
+    if ins.op == @types.Call && ins.unwind >= 0 {
+      rpo_dfs(f, ins.unwind, post_order)
+    }
   }
   post_order.push(blk_id)
 }
@@ -191,7 +252,13 @@ pub fn fixphis(f : @types.Fn) -> Unit raise {
           let bp = f.blks[a.blk_id]
           // Only reachable blocks can still be predecessors, and the edge
           // must still exist (C: bp->id != -1u && (bp->s1 == b || bp->s2 == b)).
-          if bp.rpo_id >= 0 && (bp.jmp.s1 == b.id || bp.jmp.s2 == b.id) {
+          // Port extension: an unwinding call is a real predecessor too.
+          if bp.rpo_id >= 0 &&
+            (
+              bp.jmp.s1 == b.id ||
+              bp.jmp.s2 == b.id ||
+              block_unwinds_to(bp, b.id)
+            ) {
             kept.push(a)
           }
         }

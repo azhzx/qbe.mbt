@@ -208,6 +208,13 @@ pub(all) enum Op {
   // the %0..%9 placeholders. Kept last so every transcribed op index and the
   // generated pinned table stay valid.
   InlineAsm
+
+  // === Exception handling (port extensions: upstream QBE has none) ===
+  // Landingpad: an unwind landing pad entry that reads the exception object
+  // (x0) and selector (x1). Resume: rethrow via _Unwind_Resume. Appended last
+  // to keep every transcribed op index valid.
+  Landingpad
+  Resume
 }
 
 ///|
@@ -392,6 +399,8 @@ pub fn Op::from_string(s : String) -> Op {
     "call" => Call
     "argv" => Argv
     "asm" => InlineAsm
+    "landingpad" => Landingpad
+    "resume" => Resume
     _ => Oxxx
   }
 }

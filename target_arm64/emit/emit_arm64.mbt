@@ -30,9 +30,16 @@ priv struct Arm64EmitState {
 let arm64_emit_id0 : Array[Int32] = Array::make(1, 0)
 
 ///|
+// Module-wide counter for the exception-handling labels of the LSDA port
+// extension. Kept apart from arm64_emit_id0 so that block labels stay
+// byte-identical to the reference emitter.
+let arm64_eh_id0 : Array[Int32] = Array::make(1, 0)
+
+///|
 // Reset the module-wide label counter (the C binary resets it per process).
 pub fn arm64_emit_reset() -> Unit {
   arm64_emit_id0[0] = 0
+  arm64_eh_id0[0] = 0
 }
 
 ///|
@@ -801,6 +808,36 @@ fn arm64_emitins(st : Arm64EmitState, i : @types.Ins) -> Unit raise {
         sb.write_string(", sp\n")
       }
     }
+    @types.Landingpad => {
+      // %e =l landingpad (port extension): the unwinder places the exception
+      // object in x0 (and the selector in x1) before entering the landing pad.
+      // Only the exception object is read here.
+      let rn = arm64_rname(i.to.tmp_val(), @types.Kl)
+      sb.write_string("\tmov ")
+      sb.write_string(rn)
+      sb.write_string(", x0\n")
+    }
+    @types.Resume => {
+      // resume %e (port extension): rethrow via the platform unwinder.
+      let src = if i.arg1.is_tmp() {
+        arm64_rname(i.arg1.tmp_val(), @types.Kl)
+      } else {
+        raise @util.QbeError::Ice(
+          "arm64 emit: resume operand is not a register",
+        )
+      }
+      sb.write_string("\tmov x0, ")
+      sb.write_string(src)
+      // Mach-O symbols carry the C name's leading underscore, so the Mach-O
+      // spelling of _Unwind_Resume has two.
+      sb.write_string(
+        if st.apple {
+          "\n\tbl __Unwind_Resume\n"
+        } else {
+          "\n\tbl _Unwind_Resume\n"
+        },
+      )
+    }
     _ => {
       // C arm64/emit.c: oversized slot offsets are materialized before the
       // instruction because scaled immediates only cover sz*4095 bytes.
@@ -896,10 +933,60 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
   // DWARF CFI is opt-in (-g): the default output stays byte-identical to the
   // reference, which emits no .cfi directives.
   let dbg = @util.debug_info()
+  // Port extension: a call annotated with "unwind @L" needs a call-site table,
+  // and an LSDA only exists when the function has an FDE, so CFI is forced on
+  // for such functions. Upstream QBE has no exception handling, so this block
+  // has no counterpart to transcribe (AGENTS.md rule 5); the table layout
+  // follows the Itanium ABI and mirrors the clang-generated table that ships in
+  // rustc_codegen_qbe_mbt's src/eh_shim_asm.s (known to work with the platform
+  // unwinder).
+  let eh_id = arm64_eh_id0[0]
+  let eh_fn_lbl = st.gasloc + "qbeeh_fn" + eh_id.to_string()
+  let eh_lsda_lbl = "qbeeh_lsda" + eh_id.to_string()
+  let eh_fe_lbl = st.gasloc + "qbeeh_fe" + eh_id.to_string()
+  let cs_lbl = st.gasloc + "qbeeh_cs" + eh_id.to_string()
+  let ce_lbl = st.gasloc + "qbeeh_ce" + eh_id.to_string()
+  let lp_blk : Array[Bool] = Array::make(fn_.blks.length(), false)
+  let sites : Array[Int32] = []
+  for bi in 0..<fn_.blks.length() {
+    for ins in fn_.blks[bi].ins {
+      if ins.op == @types.Call && ins.unwind >= 0 {
+        if ins.unwind >= fn_.blks.length() {
+          raise @util.QbeError::Ice(
+            "arm64 emit: unwind landing-pad block out of range",
+          )
+        }
+        lp_blk[ins.unwind] = true
+        sites.push(ins.unwind)
+      }
+    }
+  }
+  // The LSDA is emitted for the Mach-O flavour only: the section name, the
+  // personality symbol and _Unwind_Resume all differ on ELF, and no ELF caller
+  // of this backend can unwind yet.
+  let eh = sites.length() > 0 && st.apple
+  let cfi = dbg || eh
+  // Landing-pad block of each labelled call site, in emission order.
+  let sites_index : Array[Int32] = []
   // Bytes the vararg prologue pushes before the frame (ELF only).
   let voff = if fn_.is_vararg && !st.apple { 192L } else { 0L }
-  if dbg {
+  if cfi {
     sb.write_string("\t.cfi_startproc\n")
+  }
+  if eh {
+    // Function-start label (LSDA offsets are function relative), the personality
+    // routine, and the LSDA pointer. Encodings as emitted by clang: 155 =
+    // DW_EH_PE_indirect|pcrel|sdata4 personality, 16 = pcrel|absptr LSDA.
+    sb.write_string(eh_fn_lbl + ":\n")
+    sb.write_string(
+      if st.apple {
+        "\t.cfi_personality 155, _rust_eh_personality\n"
+      } else {
+        "\t.cfi_personality 155, rust_eh_personality\n"
+      },
+    )
+    // 16 = DW_EH_PE_pcrel|absptr, as clang emits for Mach-O.
+    sb.write_string("\t.cfi_lsda 16, " + eh_lsda_lbl + "\n")
   }
   // BTI landing pad (C arm64_emitfn always emits it).
   sb.write_string("\thint\t#34\n")
@@ -945,20 +1032,20 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
       sb.write_string(", lsl #16\n")
       sb.write_string("\tsub\tsp, sp, x16\n")
     }
-    if dbg {
+    if cfi {
       sb.write_string("\t.cfi_def_cfa_offset ")
       sb.write_string((voff + st.frame).to_string())
       sb.write_char('\n')
     }
     sb.write_string("\tstp\tx29, x30, [sp, -16]!\n")
   }
-  if dbg {
+  if cfi {
     sb.write_string("\t.cfi_def_cfa_offset ")
     sb.write_string((voff + st.frame + 16).to_string())
     sb.write_char('\n')
   }
   sb.write_string("\tmov\tx29, sp\n")
-  if dbg {
+  if cfi {
     sb.write_string("\t.cfi_def_cfa_register w29\n")
     sb.write_string("\t.cfi_offset w29, -")
     sb.write_string((voff + st.frame + 16).to_string())
@@ -990,7 +1077,7 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
           @types.Ref::slot(s),
         ),
       )
-      if dbg {
+      if cfi {
         // DWARF register numbers: x19.. -> 19.., d8.. -> 72.. (arm64_rname
         // maps the internal tmp id to the ABI register name).
         sb.write_string("\t.cfi_offset ")
@@ -1003,17 +1090,66 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
   }
 
   let mut lbl = false
+  // Closing call-site label waiting for one more instruction (see below).
+  let mut eh_site_end = ""
+  // Base of this function's block labels (advanced after the function).
+  let blk_base = arm64_emit_id0[0]
   for idx in 0..<fn_.rpo.length() {
     let bid = fn_.rpo[idx]
     let b = fn_.blks[bid]
     let next = if idx + 1 < fn_.rpo.length() { fn_.rpo[idx + 1] } else { -1 }
-    if lbl || b.npred > 1 {
+    // A landing-pad block is only entered by the unwinder, so it can have no
+    // predecessor at all, but the LSDA still needs its label.
+    if lbl || b.npred > 1 || (eh && lp_blk[bid]) {
       sb.write_string(st.gasloc)
       sb.write_string((arm64_emit_id0[0] + b.rpo_id).to_string())
       sb.write_string(":\n")
     }
+    // A landing pad is entered with the exception object in x0, before any
+    // instruction of the block runs. Register allocation can schedule a copy
+    // in front of the landingpad (and that copy may write x0), so emit the
+    // landingpad first no matter where it ended up in the block.
+    let mut first_lp : @types.Ins? = None
     for ins in b.ins {
-      arm64_emitins(st, ins)
+      if ins.op == @types.Landingpad {
+        first_lp = Some(ins)
+        break
+      }
+    }
+    match first_lp {
+      Some(lp) => arm64_emitins(st, lp)
+      None => ()
+    }
+    // A call site's range has to extend past the instruction the unwinder
+    // reports as the resume PC, which is the address right after the call. The
+    // closing label is therefore deferred by one instruction (or to the end of
+    // the block, past the jump); otherwise the personality sees a PC outside
+    // every call site and gives up on the whole frame.
+    for ins in b.ins {
+      if ins.op == @types.Landingpad {
+        continue
+      }
+      if eh_site_end != "" {
+        // Debug locations and nops emit no bytes, so they cannot close a call
+        // site: the label would stay on the resume PC itself.
+        if ins.op == @types.Dbgloc || ins.op == @types.Nop {
+          arm64_emitins(st, ins)
+          continue
+        }
+        arm64_emitins(st, ins)
+        sb.write_string(eh_site_end + ":\n")
+        eh_site_end = ""
+        continue
+      }
+      if eh && ins.op == @types.Call && ins.unwind >= 0 {
+        let k = sites_index.length()
+        sites_index.push(ins.unwind)
+        sb.write_string(cs_lbl + "_" + k.to_string() + ":\n")
+        arm64_emitins(st, ins)
+        eh_site_end = ce_lbl + "_" + k.to_string()
+      } else {
+        arm64_emitins(st, ins)
+      }
     }
     lbl = true
     match b.jmp.kind {
@@ -1038,7 +1174,7 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
                 @types.Ref::none(),
               ),
             )
-            if dbg {
+            if cfi {
               sb.write_string("\t.cfi_restore ")
               sb.write_string(arm64_rname(r, @types.Kx))
               sb.write_char('\n')
@@ -1077,7 +1213,7 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
             sb.write_string("\tadd\tsp, sp, x16\n")
           }
         }
-        if dbg {
+        if cfi {
           sb.write_string("\t.cfi_def_cfa sp, 0\n")
           sb.write_string("\t.cfi_restore w29\n")
           sb.write_string("\t.cfi_restore w30\n")
@@ -1125,6 +1261,10 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
         }
       }
     }
+    if eh_site_end != "" {
+      sb.write_string(eh_site_end + ":\n")
+      eh_site_end = ""
+    }
   }
   arm64_emit_id0[0] = arm64_emit_id0[0] + fn_.rpo.length()
   // C elf_emitfnfin emits the function type/size after each function; the
@@ -1138,8 +1278,59 @@ fn arm64_emitfn(st : Arm64EmitState) -> Unit raise {
     sb.write_string(fn_.name)
     sb.write_char('\n')
   }
-  if dbg {
+  if eh {
+    // End of the function body: the LSDA needs it to cover the trailing gap
+    // (including the landing pads) with a "no landing pad here" entry.
+    sb.write_string(eh_fe_lbl + ":\n")
+  }
+  if cfi {
     sb.write_string("\t.cfi_endproc\n")
+  }
+  if eh {
+    // Call-site table (LSDA). LPStart and TType are omitted: every landing pad
+    // here is a cleanup pad (action 0), so no type table is needed and the
+    // personality only installs them during the cleanup phase.
+    let cst_b = st.gasloc + "qbeeh_cstb" + eh_id.to_string()
+    let cst_e = st.gasloc + "qbeeh_cste" + eh_id.to_string()
+    sb.write_string("\n\t.section\t__TEXT,__gcc_except_tab\n")
+    sb.write_string("\t.p2align\t2, 0x0\n")
+    sb.write_string(eh_lsda_lbl + ":\n")
+    sb.write_string("\t.byte\t255\n")
+    sb.write_string("\t.byte\t255\n")
+    sb.write_string("\t.byte\t1\n")
+    sb.write_string("\t.uleb128 " + cst_e + "-" + cst_b + "\n")
+    sb.write_string(cst_b + ":\n")
+    // The table covers the whole function: every region that is not an
+    // unwindable call gets an entry with landing pad 0, which reads back as
+    // "nothing to do here". Rust's personality gives up on the whole frame when
+    // the current PC is in no entry at all, and _Unwind_Resume re-examines the
+    // frame it was called from (i.e. the landing pad itself), so the gaps have
+    // to be listed too.
+    let mut prev = eh_fn_lbl
+    for k in 0..<sites_index.length() {
+      let ks = k.to_string()
+      let cs = cs_lbl + "_" + ks
+      let ce = ce_lbl + "_" + ks
+      sb.write_string("\t.uleb128 " + prev + "-" + eh_fn_lbl + "\n")
+      sb.write_string("\t.uleb128 " + cs + "-" + prev + "\n")
+      sb.write_string("\t.uleb128 0\n")
+      sb.write_string("\t.uleb128 0\n")
+      sb.write_string("\t.uleb128 " + cs + "-" + eh_fn_lbl + "\n")
+      sb.write_string("\t.uleb128 " + ce + "-" + cs + "\n")
+      let lp = st.gasloc +
+        (blk_base + fn_.blks[sites_index[k]].rpo_id).to_string()
+      sb.write_string("\t.uleb128 " + lp + "-" + eh_fn_lbl + "\n")
+      sb.write_string("\t.uleb128 0\n")
+      prev = ce
+    }
+    sb.write_string("\t.uleb128 " + prev + "-" + eh_fn_lbl + "\n")
+    sb.write_string("\t.uleb128 " + eh_fe_lbl + "-" + prev + "\n")
+    sb.write_string("\t.uleb128 0\n")
+    sb.write_string("\t.uleb128 0\n")
+    sb.write_string(cst_e + ":\n")
+    // Back to the text section: the caller appends the next function there.
+    sb.write_string("\t.section\t__TEXT,__text,regular,pure_instructions\n")
+    arm64_eh_id0[0] = arm64_eh_id0[0] + 1
   }
 }
 
